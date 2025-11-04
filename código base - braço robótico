@@ -1,0 +1,394 @@
+/*
+ * Programa de Controle de Braço Robótico ARR-7 com ESP32
+ * Cinemática Inversa para 5 DOF
+ * 
+ * Configuração dos Servos:
+ * - Servo Base: GPIO4
+ * - Servo Ombro: GPIO16
+ * - Servo Cotovelo: GPIO17
+ * - Servo Punho: GPIO5
+ * - Servo Garra: GPIO18
+ * 
+ * Autor: Prof. Eduardo Fernandes Nunes
+ * Faculdade de Engenharia Agrícola - UNICAMP
+ */
+
+#include <ESP32Servo.h>
+
+// Definição dos pinos GPIO para os servos
+const int BASE_PIN = 4;
+const int SHOULDER_PIN = 16;
+const int ELBOW_PIN = 17;
+const int WRIST_PIN = 5;
+const int GRIPPER_PIN = 18;
+
+// Constantes do braço robótico ARR-7 (em mm)
+const float L1 = 100.0;  // Comprimento do braço
+const float L2 = 100.0;  // Comprimento do antebraço
+const float L3 = 40.0;   // Comprimento do punho
+//const float PI = 3.14159265359;
+
+// Objetos Servo
+Servo baseServo;
+Servo shoulderServo;
+Servo elbowServo;
+Servo wristServo;
+Servo gripperServo;
+
+// Limites de ângulos (em graus)
+const int BASE_MIN = 0;
+const int BASE_MAX = 180;
+const int SHOULDER_MIN = 0;
+const int SHOULDER_MAX = 180;
+const int ELBOW_MIN = 0;
+const int ELBOW_MAX = 180;
+const int WRIST_MIN = 0;
+const int WRIST_MAX = 180;
+const int GRIPPER_MIN = 0;
+const int GRIPPER_MAX = 180;
+
+// Variáveis para armazenar posições atuais
+float currentX = 150.0;
+float currentY = 0.0;
+float currentZ = 100.0;
+
+void setup() {
+  // Inicializar comunicação serial
+  Serial.begin(115200);
+  Serial.println("Iniciando Braço Robótico ARR-7 com ESP32");
+  
+  // Configurar os servos com os pinos GPIO
+  // ESP32Servo permite configurar frequência e resolução PWM
+  ESP32PWM::allocateTimer(0);
+  ESP32PWM::allocateTimer(1);
+  ESP32PWM::allocateTimer(2);
+  ESP32PWM::allocateTimer(3);
+  
+  baseServo.setPeriodHertz(50);    // Frequência padrão de 50Hz para servos
+  shoulderServo.setPeriodHertz(50);
+  elbowServo.setPeriodHertz(50);
+  wristServo.setPeriodHertz(50);
+  gripperServo.setPeriodHertz(50);
+  
+  // Anexar os servos aos pinos GPIO
+  baseServo.attach(BASE_PIN, 500, 2400);      // min, max pulse width
+  shoulderServo.attach(SHOULDER_PIN, 500, 2400);
+  elbowServo.attach(ELBOW_PIN, 500, 2400);
+  wristServo.attach(WRIST_PIN, 500, 2400);
+  gripperServo.attach(GRIPPER_PIN, 500, 2400);
+  
+  // Posição inicial (90 graus para todos os servos)
+  Serial.println("Movendo para posição inicial...");
+  baseServo.write(90);
+  shoulderServo.write(90);
+  elbowServo.write(90);
+  wristServo.write(90);
+  gripperServo.write(90);
+  
+  delay(1000);
+  
+  Serial.println("Sistema pronto!");
+  Serial.println("Comandos disponíveis:");
+  Serial.println("  M X,Y,Z - Mover para coordenadas (ex: M 150,0,100)");
+  Serial.println("  G angle - Controlar garra (ex: G 45)");
+  Serial.println("  W angle - Controlar punho (ex: W 90)");
+  Serial.println("  H - Home (posição inicial)");
+  Serial.println("  T - Teste de movimento");
+}
+
+void loop() {
+  // Verificar se há dados disponíveis na serial
+  if (Serial.available() > 0) {
+    String command = Serial.readStringUntil('\n');
+    command.trim();
+    
+    processCommand(command);
+  }
+}
+
+/**
+ * Processa comandos recebidos via serial
+ */
+void processCommand(String command) {
+  if (command.length() == 0) return;
+  
+  char cmd = command.charAt(0);
+  
+  switch (cmd) {
+    case 'M':
+    case 'm':
+      // Comando de movimento: M X,Y,Z
+      parseAndMove(command.substring(1));
+      break;
+      
+    case 'G':
+    case 'g':
+      // Controle da garra: G angle
+      {
+        int angle = command.substring(1).toInt();
+        controlGripper(angle);
+      }
+      break;
+      
+    case 'W':
+    case 'w':
+      // Controle do punho: W angle
+      {
+        int angle = command.substring(1).toInt();
+        controlWrist(angle);
+      }
+      break;
+      
+    case 'H':
+    case 'h':
+      // Home - posição inicial
+      moveToHome();
+      break;
+      
+    case 'T':
+    case 't':
+      // Teste de movimento
+      testMovement();
+      break;
+      
+    default:
+      Serial.println("Comando não reconhecido!");
+      break;
+  }
+}
+
+/**
+ * Extrai coordenadas X,Y,Z do comando e move o braço
+ */
+void parseAndMove(String coords) {
+  coords.trim();
+  
+  int firstComma = coords.indexOf(',');
+  int secondComma = coords.indexOf(',', firstComma + 1);
+  
+  if (firstComma == -1 || secondComma == -1) {
+    Serial.println("Erro: Formato inválido. Use: M X,Y,Z");
+    return;
+  }
+  
+  float x = coords.substring(0, firstComma).toFloat();
+  float y = coords.substring(firstComma + 1, secondComma).toFloat();
+  float z = coords.substring(secondComma + 1).toFloat();
+  
+  Serial.print("Movendo para: X=");
+  Serial.print(x);
+  Serial.print(" Y=");
+  Serial.print(y);
+  Serial.print(" Z=");
+  Serial.println(z);
+  
+  moveToPosition(x, y, z);
+}
+
+/**
+ * Função de Cinemática Inversa
+ * Calcula os ângulos das juntas para posicionar o efetuador final em (x, y, z)
+ */
+void inverseKinematics(float x, float y, float z, float &theta1, float &theta2, float &theta3) {
+  // 1. Cálculo do ângulo da base (theta1)
+  // A base gira no plano horizontal (XY)
+  theta1 = atan2(y, x);
+  
+  // 2. Cálculo da distância horizontal do ombro ao ponto
+  float r = sqrt(x*x + y*y);
+  float s = z;
+  
+  // 3. Cálculo dos ângulos do ombro (theta2) e cotovelo (theta3)
+  // Usando a lei dos cossenos
+  float D = (r*r + s*s - L1*L1 - L2*L2) / (2.0 * L1 * L2);
+  
+  // Verificar se o ponto está dentro do alcance do braço
+  if (D > 1.0 || D < -1.0) {
+    Serial.println("ERRO: Ponto fora do alcance do braço!");
+    Serial.print("D = ");
+    Serial.println(D);
+    theta1 = theta2 = theta3 = 0;
+    return;
+  }
+  
+  // Ângulo do cotovelo (configuração "elbow down")
+  theta3 = atan2(-sqrt(1.0 - D*D), D);
+  
+  // Ângulo do ombro
+  theta2 = atan2(s, r) - atan2(L2 * sin(theta3), L1 + L2 * cos(theta3));
+  
+  // 4. Ajuste para a configuração física do braço
+  // Na configuração corrigida, theta3 precisa ser ajustado em 90°
+  theta3 = theta3 + PI/2.0;
+  
+  // 5. Conversão de radianos para graus
+  theta1 = theta1 * (180.0 / PI);
+  theta2 = theta2 * (180.0 / PI);
+  theta3 = theta3 * (180.0 / PI);
+  
+  // 6. Ajuste para o sistema de coordenadas do servo (0-180°)
+  theta1 = theta1 + 90.0;  // Offset para centralizar em 90°
+  theta2 = theta2 + 90.0;
+  theta3 = theta3 + 90.0;
+  
+  // 7. Limitação dos ângulos aos limites físicos
+  theta1 = constrain(theta1, BASE_MIN, BASE_MAX);
+  theta2 = constrain(theta2, SHOULDER_MIN, SHOULDER_MAX);
+  theta3 = constrain(theta3, ELBOW_MIN, ELBOW_MAX);
+  
+  // Exibir os ângulos calculados
+  Serial.print("Ângulos calculados: Base=");
+  Serial.print(theta1);
+  Serial.print("° Ombro=");
+  Serial.print(theta2);
+  Serial.print("° Cotovelo=");
+  Serial.print(theta3);
+  Serial.println("°");
+}
+
+/**
+ * Move o braço para a posição especificada
+ */
+void moveToPosition(float x, float y, float z) {
+  float theta1, theta2, theta3;
+  
+  // Calcular ângulos usando cinemática inversa
+  inverseKinematics(x, y, z, theta1, theta2, theta3);
+  
+  // Verificar se os ângulos são válidos
+  if (theta1 == 0 && theta2 == 0 && theta3 == 0) {
+    Serial.println("Movimento cancelado: ângulos inválidos");
+    return;
+  }
+  
+  // Movimentar os servos
+  baseServo.write((int)theta1);
+  shoulderServo.write((int)theta2);
+  elbowServo.write((int)theta3);
+  
+  // Atualizar posição atual
+  currentX = x;
+  currentY = y;
+  currentZ = z;
+  
+  // Aguardar tempo para movimento completo
+  delay(500);
+  
+  Serial.println("Movimento concluído!");
+}
+
+/**
+ * Move o braço em linha reta entre dois pontos
+ */
+void moveLinear(float x1, float y1, float z1, float x2, float y2, float z2, int steps) {
+  Serial.println("Iniciando movimento linear...");
+  
+  // Calcular incrementos para cada coordenada
+  float dx = (x2 - x1) / steps;
+  float dy = (y2 - y1) / steps;
+  float dz = (z2 - z1) / steps;
+  
+  // Mover o braço em pequenos incrementos
+  for (int i = 0; i <= steps; i++) {
+    float x = x1 + dx * i;
+    float y = y1 + dy * i;
+    float z = z1 + dz * i;
+    
+    float theta1, theta2, theta3;
+    inverseKinematics(x, y, z, theta1, theta2, theta3);
+    
+    if (theta1 != 0 || theta2 != 0 || theta3 != 0) {
+      baseServo.write((int)theta1);
+      shoulderServo.write((int)theta2);
+      elbowServo.write((int)theta3);
+    }
+    
+    delay(50);
+  }
+  
+  // Atualizar posição atual
+  currentX = x2;
+  currentY = y2;
+  currentZ = z2;
+  
+  Serial.println("Movimento linear concluído!");
+}
+
+/**
+ * Controla a abertura da garra
+ */
+void controlGripper(int angle) {
+  angle = constrain(angle, GRIPPER_MIN, GRIPPER_MAX);
+  gripperServo.write(angle);
+  Serial.print("Garra movida para: ");
+  Serial.print(angle);
+  Serial.println("°");
+}
+
+/**
+ * Controla a rotação do punho
+ */
+void controlWrist(int angle) {
+  angle = constrain(angle, WRIST_MIN, WRIST_MAX);
+  wristServo.write(angle);
+  Serial.print("Punho movido para: ");
+  Serial.print(angle);
+  Serial.println("°");
+}
+
+/**
+ * Move o braço para a posição inicial (home)
+ */
+void moveToHome() {
+  Serial.println("Retornando para posição inicial...");
+  
+  baseServo.write(90);
+  shoulderServo.write(90);
+  elbowServo.write(90);
+  wristServo.write(90);
+  gripperServo.write(90);
+  
+  currentX = 150.0;
+  currentY = 0.0;
+  currentZ = 100.0;
+  
+  delay(1000);
+  Serial.println("Posição inicial alcançada!");
+}
+
+/**
+ * Executa uma sequência de teste de movimento
+ */
+void testMovement() {
+  Serial.println("Iniciando teste de movimento...");
+  
+  // Teste 1: Movimento para frente
+  Serial.println("Teste 1: Movimento para frente");
+  moveToPosition(150, 0, 100);
+  delay(1000);
+  
+  // Teste 2: Movimento para a esquerda
+  Serial.println("Teste 2: Movimento para a esquerda");
+  moveToPosition(100, 100, 100);
+  delay(1000);
+  
+  // Teste 3: Movimento para a direita
+  Serial.println("Teste 3: Movimento para a direita");
+  moveToPosition(100, -100, 100);
+  delay(1000);
+  
+  // Teste 4: Movimento para cima
+  Serial.println("Teste 4: Movimento para cima");
+  moveToPosition(150, 0, 150);
+  delay(1000);
+  
+  // Teste 5: Movimento para baixo
+  Serial.println("Teste 5: Movimento para baixo");
+  moveToPosition(150, 0, 50);
+  delay(1000);
+  
+  // Retornar para home
+  moveToHome();
+  
+  Serial.println("Teste de movimento concluído!");
+}
