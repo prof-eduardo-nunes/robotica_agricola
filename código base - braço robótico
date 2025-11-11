@@ -18,9 +18,9 @@
 // Definição dos pinos GPIO para os servos
 const int BASE_PIN = 4;
 const int SHOULDER_PIN = 16;
-const int ELBOW_PIN = 17;
-const int WRIST_PIN = 5;
-const int GRIPPER_PIN = 18;
+const int ELBOW_PIN = 17;   //5 
+const int WRIST_PIN = 5;   //18
+const int GRIPPER_PIN = 18; // 17
 
 // Constantes do braço robótico ARR-7 (em mm)
 const float L1 = 100.0;  // Comprimento do braço
@@ -92,6 +92,9 @@ void setup() {
   Serial.println("  M X,Y,Z - Mover para coordenadas (ex: M 150,0,100)");
   Serial.println("  G angle - Controlar garra (ex: G 45)");
   Serial.println("  W angle - Controlar punho (ex: W 90)");
+  Serial.println("  S angle - Controlar ombro (ex: S 45)");
+  Serial.println("  E angle - Controlar cotovelo (ex: E 90)");
+  Serial.println("  B angle - Controlar base (ex: B 90)");  
   Serial.println("  H - Home (posição inicial)");
   Serial.println("  T - Teste de movimento");
 }
@@ -120,7 +123,34 @@ void processCommand(String command) {
       // Comando de movimento: M X,Y,Z
       parseAndMove(command.substring(1));
       break;
-      
+
+    case 'E':
+    case 'e':
+      // Controle da cotovelo: E angle
+      {
+        int angle = command.substring(1).toInt();
+        controlElbow(angle);
+      }
+      break;      
+
+    case 'S':
+    case 's':
+      // Controle da ombro: S angle
+      {
+        int angle = command.substring(1).toInt();
+        controlShoulder(angle);
+      }
+      break;
+
+    case 'B':
+    case 'b':
+      // Controle da base: B angle
+      {
+        int angle = command.substring(1).toInt();
+        controlBase(angle);
+      }
+      break;
+
     case 'G':
     case 'g':
       // Controle da garra: G angle
@@ -335,6 +365,40 @@ void controlWrist(int angle) {
   Serial.print(angle);
   Serial.println("°");
 }
+
+/**
+ * Controla a rotação do cotovelo
+ */
+void controlElbow(int angle) {
+  angle = constrain(angle, WRIST_MIN, WRIST_MAX);
+  elbowServo.write(angle);
+  Serial.print("cotovelo movido para: ");
+  Serial.print(angle);
+  Serial.println("°");
+}
+
+/**
+ * Controla a rotação do ombro
+ */
+void controlShoulder(int angle) {
+  angle = constrain(angle, WRIST_MIN, WRIST_MAX);
+  shoulderServo.write(angle);
+  Serial.print("ombro movido para: ");
+  Serial.print(angle);
+  Serial.println("°");
+}
+
+/**
+ * Controla a rotação da base
+ */
+void controlBase(int angle) {
+  angle = constrain(angle, WRIST_MIN, WRIST_MAX);
+  baseServo.write(angle);
+  Serial.print("base movido para: ");
+  Serial.print(angle);
+  Serial.println("°");
+}
+
 
 /**
  * Move o braço para a posição inicial (home)
